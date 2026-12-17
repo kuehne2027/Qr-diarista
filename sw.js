@@ -6,7 +6,7 @@
 // IMPORTANTE: sempre que fizer uma alteração no index.html e quiser garantir que todo mundo
 // pegue a versão nova o quanto antes, aumente o número da CACHE_VERSION abaixo (ex: 'v2' -> 'v3').
 // Isso força a limpeza da cópia antiga guardada no aparelho de cada pessoa.
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_NAME = `qr-diaristas-${CACHE_VERSION}`;
 
 // Assim que o novo service worker termina de instalar, ele já assume o controle na hora,

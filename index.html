@@ -599,6 +599,7 @@ main{padding:12px 12px 60px!important}
 <div class="toolbar">
 <div class="field"><input id="dataFiltro" type="date"/></div>
 <button class="btn-icon" id="btnRefresh" title="Atualizar">↻</button>
+<button class="btn-icon" id="btnFoto" title="Tirar foto e salvar no dia">📷</button>
 </div>
 <input id="busca" type="hidden" value=""/>
 <div class="modetabs" id="modeTabs">
@@ -1170,6 +1171,136 @@ document.getElementById('dataFiltro').value = todayISO();
 carregar();
 // Atualização periódica dos registros reais.
 setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show'))carregar();},30000);
+</script>
+
+<style id="fotos-qr">
+#btnFoto{font-size:18px}
+.fq-bg{position:fixed;inset:0;background:rgba(2,12,24,.72);backdrop-filter:blur(4px);z-index:400;display:flex;align-items:flex-end;justify-content:center}
+.fq-sheet{width:100%;max-width:520px;background:linear-gradient(160deg,#0b2a47,#071a2e);color:#fff;border:1px solid #1d4d73;border-radius:24px 24px 0 0;padding:18px 18px 24px;max-height:90vh;overflow:auto;box-shadow:0 -20px 60px rgba(0,0,0,.5)}
+.fq-sheet h3{margin:4px 0 2px;font-size:19px}
+.fq-sub{color:#9fc3dd;font-size:13px;margin-bottom:14px}
+.fq-sheet input[type=text],.fq-sheet input[type=password]{width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;border:1.5px solid #28c3f7;background:#0a2440;color:#fff;font-size:15px;padding:10px 12px;margin-bottom:10px}
+.fq-row{display:flex;gap:10px;margin:6px 0 12px}
+.fq-btn{flex:1;min-height:56px;border:none;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer;color:#06223a;background:linear-gradient(110deg,#28c3f7,#1ce0b0)}
+.fq-btn.sec{background:#123a5c;color:#fff;border:1px solid #28c3f7}
+.fq-btn:disabled{opacity:.5}
+.fq-prog{font-size:14px;color:#1ce0b0;min-height:20px;margin-bottom:8px}
+.fq-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+.fq-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;background:#0a2440}
+.fq-fechar{width:100%;margin-top:14px;min-height:46px;border-radius:12px;border:1px solid #2b5878;background:transparent;color:#cfe6f5;font-size:15px}
+.fq-lembrar{display:flex;align-items:center;gap:8px;font-size:13px;color:#9fc3dd;margin:-2px 0 12px}
+</style>
+<script id="fotos-qr-js">
+(function(){
+  const FN = SUPABASE_URL + '/functions/v1/diaristas-fotos';
+  const PUB = SUPABASE_URL + '/storage/v1/object/public/diaristas-fotos/';
+  const CHAVE = 'kn-fotos-senha';
+  let senha = null;
+  try{ senha = localStorage.getItem(CHAVE) || sessionStorage.getItem(CHAVE); }catch(e){}
+  const url = p => PUB + p.split('/').map(encodeURIComponent).join('/');
+  const hoje = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+  const br = iso => iso.split('-').reverse().join('/');
+  const escH = t => String(t==null?'':t).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  async function comprimir(file, lado, q){
+    let src;
+    try{ src = await createImageBitmap(file, {imageOrientation:'from-image'}); }
+    catch(e){ src = await new Promise((ok,err)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=err; i.src=URL.createObjectURL(file); }); }
+    const f = Math.min(1, lado/Math.max(src.width, src.height)), w=Math.max(1,Math.round(src.width*f)), h=Math.max(1,Math.round(src.height*f));
+    const cv=document.createElement('canvas'); cv.width=w; cv.height=h; const cx=cv.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,w,h); cx.drawImage(src,0,0,w,h);
+    return {b64: cv.toDataURL('image/jpeg', q).split(',')[1], w, h};
+  }
+  async function enviar(corpo){
+    const r = await fetch(FN, {method:'POST', headers:{'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY}, body:JSON.stringify({senha, ...corpo})});
+    let j={}; try{ j=await r.json(); }catch(e){}
+    if(!r.ok || j.erro) throw new Error(j.erro || ('HTTP '+r.status));
+    return j;
+  }
+  async function listar(dia){
+    const {data} = await sb.from('fotos_dia').select('id,miniatura,legenda').eq('data', dia).order('criado_em',{ascending:false});
+    return data || [];
+  }
+
+  function abrir(){
+    const dia = (document.getElementById('dataFiltro')||{}).value || hoje();
+    const bg = document.createElement('div'); bg.className='fq-bg';
+    bg.innerHTML = `<div class="fq-sheet">
+      <h3>📷 Foto do dia</h3>
+      <div class="fq-sub">As fotos ficam guardadas no dia <b>${br(dia)}</b> e aparecem no Diaristas (Controle → Fotos).</div>
+      <div id="fqSenhaBox" ${senha?'hidden':''}>
+        <input type="password" id="fqSenha" placeholder="Senha de administrador" autocomplete="current-password">
+        <label class="fq-lembrar"><input type="checkbox" id="fqLembrar" checked> Lembrar neste aparelho</label>
+      </div>
+      <input type="text" id="fqLeg" maxlength="200" placeholder="Descrição (opcional) — ex.: lista do ponto T1">
+      <div class="fq-row">
+        <button class="fq-btn" id="fqCam">📷 Tirar foto</button>
+        <button class="fq-btn sec" id="fqGal">🖼️ Galeria</button>
+      </div>
+      <input type="file" id="fqCamIn" accept="image/*" capture="environment" hidden>
+      <input type="file" id="fqGalIn" accept="image/*" multiple hidden>
+      <div class="fq-prog" id="fqProg"></div>
+      <div class="fq-sub" id="fqQtd" style="margin:0">Carregando fotos do dia…</div>
+      <div class="fq-grid" id="fqGrid"></div>
+      ${senha?'<button class="fq-fechar" id="fqSair" style="margin-top:10px">Sair da senha neste aparelho</button>':''}
+      <button class="fq-fechar" id="fqFechar">Fechar</button>
+    </div>`;
+    document.body.appendChild(bg);
+    const $ = id => bg.querySelector('#'+id);
+    const fechar = () => bg.remove();
+    $('fqFechar').onclick = fechar;
+    bg.addEventListener('click', e => { if(e.target===bg) fechar(); });
+    if($('fqSair')) $('fqSair').onclick = () => { senha=null; try{ localStorage.removeItem(CHAVE); sessionStorage.removeItem(CHAVE); }catch(e){} fechar(); abrir(); };
+
+    const pintar = async () => {
+      try{
+        const l = await listar(dia);
+        $('fqQtd').textContent = l.length ? `${l.length} foto(s) neste dia` : 'Nenhuma foto neste dia ainda.';
+        $('fqGrid').innerHTML = l.slice(0,12).map(f=>`<img loading="lazy" src="${url(f.miniatura)}" alt="${escH(f.legenda||'')}">`).join('');
+      }catch(e){ $('fqQtd').textContent = 'Não consegui carregar as fotos.'; }
+    };
+    pintar();
+
+    async function garantirSenha(){
+      if(senha) return true;
+      const s = ($('fqSenha').value||'').trim();
+      if(!s){ $('fqProg').textContent = 'Digite a senha primeiro.'; $('fqSenha').focus(); return false; }
+      $('fqProg').textContent = 'Conferindo senha…';
+      const r = await sb.rpc('kn_dia_login', {p_senha:s});
+      if(r.error || r.data!==true){ $('fqProg').textContent = r.error ? r.error.message : 'Senha incorreta.'; return false; }
+      senha = s;
+      try{ ($('fqLembrar').checked ? localStorage : sessionStorage).setItem(CHAVE, s); }catch(e){}
+      $('fqSenhaBox').hidden = true; $('fqProg').textContent = '';
+      return true;
+    }
+    async function subir(files){
+      const lista = Array.from(files||[]).filter(f=>/^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+      if(!lista.length) return;
+      $('fqCam').disabled = $('fqGal').disabled = true;
+      let ok=0, falha=0;
+      for(let i=0;i<lista.length;i++){
+        $('fqProg').textContent = `Enviando ${i+1} de ${lista.length}…`;
+        try{
+          const g = await comprimir(lista[i], 1600, 0.72), m = await comprimir(lista[i], 360, 0.6);
+          await enviar({acao:'upload', data:dia, legenda:$('fqLeg').value.trim(), img:g.b64, mini:m.b64, largura:g.w, altura:g.h});
+          ok++;
+        }catch(e){
+          falha++;
+          if(/senha/i.test(e.message)){ senha=null; try{ localStorage.removeItem(CHAVE); sessionStorage.removeItem(CHAVE); }catch(_){} $('fqSenhaBox').hidden=false; $('fqProg').textContent = e.message; break; }
+        }
+      }
+      $('fqCam').disabled = $('fqGal').disabled = false;
+      if(ok) $('fqProg').textContent = `✓ ${ok} foto(s) salva(s)${falha?` · ${falha} não subiu(ram)`:''}`;
+      else if(falha && senha) $('fqProg').textContent = 'Não consegui enviar. Verifique a internet e tente de novo.';
+      $('fqCamIn').value=''; $('fqGalIn').value='';
+      pintar();
+    }
+    $('fqCam').onclick = async () => { if(await garantirSenha()) $('fqCamIn').click(); };
+    $('fqGal').onclick = async () => { if(await garantirSenha()) $('fqGalIn').click(); };
+    $('fqCamIn').onchange = e => subir(e.target.files);
+    $('fqGalIn').onchange = e => subir(e.target.files);
+  }
+  const b = document.getElementById('btnFoto'); if(b) b.addEventListener('click', abrir);
+})();
 </script>
 </body>
 </html>
