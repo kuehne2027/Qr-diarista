@@ -1188,6 +1188,11 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
 .fq-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
 .fq-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;background:#0a2440}
 .fq-fechar{width:100%;margin-top:14px;min-height:46px;border-radius:12px;border:1px solid #2b5878;background:transparent;color:#cfe6f5;font-size:15px}
+.fq-emp{display:flex;gap:8px;margin:2px 0 12px}
+.fq-emp button{flex:1;min-height:48px;border-radius:12px;border:1.5px solid #28c3f7;background:#0a2440;color:#fff;font-size:16px;font-weight:800}
+.fq-emp button.on{background:linear-gradient(110deg,#ffd229,#ffb800);color:#1a1300;border-color:transparent}
+.fq-lbl{font-size:12px;color:#9fc3dd;margin-bottom:6px;letter-spacing:.04em}
+.fq-g{position:relative}.fq-g span{position:absolute;left:4px;top:4px;background:rgba(0,0,0,.7);font-size:10px;font-weight:800;padding:2px 6px;border-radius:99px}
 .fq-lembrar{display:flex;align-items:center;gap:8px;font-size:13px;color:#9fc3dd;margin:-2px 0 12px}
 </style>
 <script id="fotos-qr-js">
@@ -1196,6 +1201,8 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
   const PUB = SUPABASE_URL + '/storage/v1/object/public/diaristas-fotos/';
   const CHAVE = 'kn-fotos-senha';
   let senha = null;
+  let empresa = 'HD'; try{ empresa = localStorage.getItem('kn-fotos-emp') || 'HD'; }catch(e){}
+  const nomeEmp = e => e==='OUTROS' ? 'Outros' : e;
   try{ senha = localStorage.getItem(CHAVE) || sessionStorage.getItem(CHAVE); }catch(e){}
   const url = p => PUB + p.split('/').map(encodeURIComponent).join('/');
   const hoje = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
@@ -1217,7 +1224,7 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
     return j;
   }
   async function listar(dia){
-    const {data} = await sb.from('fotos_dia').select('id,miniatura,legenda').eq('data', dia).order('criado_em',{ascending:false});
+    const {data} = await sb.from('fotos_dia').select('id,miniatura,legenda,empresa').eq('data', dia).order('criado_em',{ascending:false});
     return data || [];
   }
 
@@ -1231,6 +1238,8 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
         <input type="password" id="fqSenha" placeholder="Senha de administrador" autocomplete="current-password">
         <label class="fq-lembrar"><input type="checkbox" id="fqLembrar" checked> Lembrar neste aparelho</label>
       </div>
+      <div class="fq-lbl">DE QUAL LISTA É A FOTO?</div>
+      <div class="fq-emp" id="fqEmp">${['HD','TSI','OUTROS'].map(k=>`<button type="button" data-e="${k}" class="${empresa===k?'on':''}">${nomeEmp(k)}</button>`).join('')}</div>
       <input type="text" id="fqLeg" maxlength="200" placeholder="Descrição (opcional) — ex.: lista do ponto T1">
       <div class="fq-row">
         <button class="fq-btn" id="fqCam">📷 Tirar foto</button>
@@ -1254,8 +1263,9 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
     const pintar = async () => {
       try{
         const l = await listar(dia);
-        $('fqQtd').textContent = l.length ? `${l.length} foto(s) neste dia` : 'Nenhuma foto neste dia ainda.';
-        $('fqGrid').innerHTML = l.slice(0,12).map(f=>`<img loading="lazy" src="${url(f.miniatura)}" alt="${escH(f.legenda||'')}">`).join('');
+        const n = k => l.filter(f=>(f.empresa||'OUTROS')===k).length;
+        $('fqQtd').textContent = l.length ? `Neste dia: HD ${n('HD')} · TSI ${n('TSI')} · Outros ${n('OUTROS')}` : 'Nenhuma foto neste dia ainda.';
+        $('fqGrid').innerHTML = l.slice(0,12).map(f=>`<div class="fq-g"><img loading="lazy" src="${url(f.miniatura)}" alt="${escH(f.legenda||'')}"><span>${nomeEmp(f.empresa||'OUTROS')}</span></div>`).join('');
       }catch(e){ $('fqQtd').textContent = 'Não consegui carregar as fotos.'; }
     };
     pintar();
@@ -1281,7 +1291,7 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
         $('fqProg').textContent = `Enviando ${i+1} de ${lista.length}…`;
         try{
           const g = await comprimir(lista[i], 1600, 0.72), m = await comprimir(lista[i], 360, 0.6);
-          await enviar({acao:'upload', data:dia, legenda:$('fqLeg').value.trim(), img:g.b64, mini:m.b64, largura:g.w, altura:g.h});
+          await enviar({acao:'upload', data:dia, empresa, legenda:$('fqLeg').value.trim(), img:g.b64, mini:m.b64, largura:g.w, altura:g.h});
           ok++;
         }catch(e){
           falha++;
@@ -1289,11 +1299,12 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
         }
       }
       $('fqCam').disabled = $('fqGal').disabled = false;
-      if(ok) $('fqProg').textContent = `✓ ${ok} foto(s) salva(s)${falha?` · ${falha} não subiu(ram)`:''}`;
+      if(ok) $('fqProg').textContent = `✓ ${ok} foto(s) salva(s) em ${nomeEmp(empresa)}${falha?` · ${falha} não subiu(ram)`:''}`;
       else if(falha && senha) $('fqProg').textContent = 'Não consegui enviar. Verifique a internet e tente de novo.';
       $('fqCamIn').value=''; $('fqGalIn').value='';
       pintar();
     }
+    bg.querySelectorAll('#fqEmp [data-e]').forEach(b=>b.onclick=()=>{ empresa=b.dataset.e; try{localStorage.setItem('kn-fotos-emp', empresa);}catch(e){} bg.querySelectorAll('#fqEmp [data-e]').forEach(x=>x.classList.toggle('on', x===b)); });
     $('fqCam').onclick = async () => { if(await garantirSenha()) $('fqCamIn').click(); };
     $('fqGal').onclick = async () => { if(await garantirSenha()) $('fqGalIn').click(); };
     $('fqCamIn').onchange = e => subir(e.target.files);
