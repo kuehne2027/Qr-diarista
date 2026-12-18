@@ -1193,6 +1193,15 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
 .fq-emp button.on{background:linear-gradient(110deg,#ffd229,#ffb800);color:#1a1300;border-color:transparent}
 .fq-lbl{font-size:12px;color:#9fc3dd;margin-bottom:6px;letter-spacing:.04em}
 .fq-g{position:relative}.fq-g span{position:absolute;left:4px;top:4px;background:rgba(0,0,0,.7);font-size:10px;font-weight:800;padding:2px 6px;border-radius:99px}
+.fq-grid{grid-template-columns:repeat(2,1fr);gap:10px}
+.fq-g{background:#0a2440;border:1px solid #1d4d73;border-radius:12px;overflow:hidden}
+.fq-g img{border-radius:0;display:block}
+.fq-obs{font-size:12px;color:#cfe6f5;padding:6px 8px 2px;min-height:18px;word-break:break-word}
+.fq-obs.vazio{color:#6f93ae;font-style:italic}
+.fq-acoes{display:flex;gap:6px;padding:6px 8px 8px}
+.fq-acoes button{flex:1;min-height:38px;border-radius:10px;border:1px solid #28c3f7;background:#123a5c;color:#fff;font-size:13px;font-weight:700}
+.fq-acoes button.del{border-color:#ff6b6b;background:#3a1420;color:#ffb3b3}
+.fq-acoes button:disabled{opacity:.5}
 .fq-lembrar{display:flex;align-items:center;gap:8px;font-size:13px;color:#9fc3dd;margin:-2px 0 12px}
 </style>
 <script id="fotos-qr-js">
@@ -1224,7 +1233,7 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
     return j;
   }
   async function listar(dia){
-    const {data} = await sb.from('fotos_dia').select('id,miniatura,legenda,empresa').eq('data', dia).order('criado_em',{ascending:false});
+    const {data} = await sb.from('fotos_dia').select('id,miniatura,legenda,empresa,criado_em').eq('data', dia).order('criado_em',{ascending:false});
     return data || [];
   }
 
@@ -1240,7 +1249,7 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
       </div>
       <div class="fq-lbl">DE QUAL LISTA É A FOTO?</div>
       <div class="fq-emp" id="fqEmp">${['HD','TSI','OUTROS'].map(k=>`<button type="button" data-e="${k}" class="${empresa===k?'on':''}">${nomeEmp(k)}</button>`).join('')}</div>
-      <input type="text" id="fqLeg" maxlength="200" placeholder="Descrição (opcional) — ex.: lista do ponto T1">
+      <input type="text" id="fqLeg" maxlength="200" placeholder="Observação (escreva ANTES de tirar a foto) — ex.: lista do ponto T1">
       <div class="fq-row">
         <button class="fq-btn" id="fqCam">📷 Tirar foto</button>
         <button class="fq-btn sec" id="fqGal">🖼️ Galeria</button>
@@ -1265,10 +1274,33 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
         const l = await listar(dia);
         const n = k => l.filter(f=>(f.empresa||'OUTROS')===k).length;
         $('fqQtd').textContent = l.length ? `Neste dia: HD ${n('HD')} · TSI ${n('TSI')} · Outros ${n('OUTROS')}` : 'Nenhuma foto neste dia ainda.';
-        $('fqGrid').innerHTML = l.slice(0,12).map(f=>`<div class="fq-g"><img loading="lazy" src="${url(f.miniatura)}" alt="${escH(f.legenda||'')}"><span>${nomeEmp(f.empresa||'OUTROS')}</span></div>`).join('');
+        $('fqGrid').innerHTML = l.map(f=>`<div class="fq-g" data-id="${f.id}">
+          <img loading="lazy" src="${url(f.miniatura)}" alt="${escH(f.legenda||'')}"><span>${nomeEmp(f.empresa||'OUTROS')}</span>
+          <div class="fq-obs ${f.legenda?'':'vazio'}">${f.legenda?escH(f.legenda):'Sem observação'}</div>
+          <div class="fq-acoes"><button type="button" data-ed="${f.id}">✏️ Obs.</button><button type="button" class="del" data-del="${f.id}">🗑️ Apagar</button></div>
+        </div>`).join('');
+        $('fqGrid').querySelectorAll('[data-ed]').forEach(b=>b.onclick=async()=>{
+          const f = l.find(x=>x.id===b.dataset.ed); if(!f) return;
+          if(!(await garantirSenha())) return;
+          const nova = prompt('Observação desta foto:', f.legenda||'');
+          if(nova===null) return;
+          b.disabled = true; $('fqProg').textContent = 'Salvando observação…';
+          try{ await enviar({acao:'legenda', id:f.id, legenda:nova.trim().slice(0,200)}); $('fqProg').textContent = '✓ Observação salva.'; pintar(); }
+          catch(e){ b.disabled = false; $('fqProg').textContent = 'Não consegui salvar: '+e.message; }
+        });
+        $('fqGrid').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+          if(!(await garantirSenha())) return;
+          if(!confirm('Apagar esta foto para sempre? Não dá para desfazer.')) return;
+          b.disabled = true; $('fqProg').textContent = 'Apagando foto…';
+          try{ await enviar({acao:'delete', id:b.dataset.del}); $('fqProg').textContent = '✓ Foto apagada.'; pintar(); }
+          catch(e){ b.disabled = false; $('fqProg').textContent = 'Não consegui apagar: '+e.message; }
+        });
       }catch(e){ $('fqQtd').textContent = 'Não consegui carregar as fotos.'; }
     };
     pintar();
+    // Guarda o texto da observação enquanto digita (se o celular recarregar a página ao abrir a câmera, o texto não se perde)
+    try{ $('fqLeg').value = sessionStorage.getItem('kn-fotos-leg') || ''; }catch(e){}
+    $('fqLeg').addEventListener('input', ()=>{ try{ sessionStorage.setItem('kn-fotos-leg', $('fqLeg').value); }catch(e){} });
 
     async function garantirSenha(){
       if(senha) return true;
@@ -1301,7 +1333,7 @@ setInterval(()=>{if(!document.getElementById('overlay').classList.contains('show
       $('fqCam').disabled = $('fqGal').disabled = false;
       if(ok) $('fqProg').textContent = `✓ ${ok} foto(s) salva(s) em ${nomeEmp(empresa)}${falha?` · ${falha} não subiu(ram)`:''}`;
       else if(falha && senha) $('fqProg').textContent = 'Não consegui enviar. Verifique a internet e tente de novo.';
-      $('fqCamIn').value=''; $('fqGalIn').value='';
+      $('fqCamIn').value=''; $('fqGalIn').value=''; if(ok){ $('fqLeg').value=''; try{sessionStorage.removeItem('kn-fotos-leg')}catch(e){} }
       pintar();
     }
     bg.querySelectorAll('#fqEmp [data-e]').forEach(b=>b.onclick=()=>{ empresa=b.dataset.e; try{localStorage.setItem('kn-fotos-emp', empresa);}catch(e){} bg.querySelectorAll('#fqEmp [data-e]').forEach(x=>x.classList.toggle('on', x===b)); });
